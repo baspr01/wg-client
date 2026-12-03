@@ -114,61 +114,56 @@ done
 printf '%s\n' "${ifaces[@]+"${ifaces[@]}"}"
 }
 
+# ─── params file loading ──────────────────────────────────────────────────────
+
+readonly PARAMS_FILE="${WG_DIR}/params"
+
+load_params() {
+[[ -f "$PARAMS_FILE" ]] || die "params file not found: ${PARAMS_FILE}"
+# shellcheck source=/dev/null
+source "$PARAMS_FILE"
+}
+
+get_param() {
+local key="$1"
+load_params
+local val="${!key:-}"
+[[ -n "$val" ]] || die "Missing parameter '${key}' in ${PARAMS_FILE}"
+echo "$val"
+}
+
 # ─── Server config parsing ────────────────────────────────────────────────────
 
-# Extract [Interface] Address field from server config
 get_server_address() {
-local iface="$1"
-local conf="${WG_DIR}/${iface}.conf"
-awk '/^\[Interface\]/,/^\[/' "$conf" | \
-    grep -i '^Address' | head -1 | \
-    sed 's/.*=\s*//' | tr -d ' '
+local ipv4 ipv6
+ipv4="$(get_param SERVER_WG_IPV4)"
+ipv6="$(get_param SERVER_WG_IPV6)"
+echo "${ipv4}/24, ${ipv6}/64"
 }
 
-# Extract server public key
 get_server_pubkey() {
-local iface="$1"
-local conf="${WG_DIR}/${iface}.conf"
-local privkey
-privkey="$(awk '/^\[Interface\]/,/^\[/' "$conf" | \
-    grep -i '^PrivateKey' | head -1 | sed 's/.*=\s*//' | tr -d ' ')"
-[[ -n "$privkey" ]] || die "Cannot find PrivateKey in ${conf}"
-echo "$privkey" | wg pubkey
+get_param SERVER_PUB_KEY
 }
 
-# Extract server ListenPort
 get_server_port() {
-local iface="$1"
-local conf="${WG_DIR}/${iface}.conf"
-awk '/^\[Interface\]/,/^\[/' "$conf" | \
-    grep -i '^ListenPort' | head -1 | \
-    sed 's/.*=\s*//' | tr -d ' '
+get_param SERVER_PORT
 }
 
-# Extract server Endpoint (DNS/IP) — reads from a comment or falls back to hostname
 get_server_endpoint() {
-local iface="$1"
-local conf="${WG_DIR}/${iface}.conf"
-# Look for a comment like: # Endpoint = vpn.example.com
-local ep
-ep="$(grep -i '^\s*#\s*Endpoint\s*=' "$conf" 2>/dev/null | head -1 | sed 's/.*=\s*//' | tr -d ' ')"
-if [[ -z "$ep" ]]; then
-    # Fall back to system hostname
-    ep="$(hostname -f 2>/dev/null || hostname)"
-fi
-echo "$ep"
+get_param SERVER_PUB_IP
 }
 
-# Get DNS from server config comment or use defaults
 get_server_dns() {
-local iface="$1"
-local conf="${WG_DIR}/${iface}.conf"
-local dns
-dns="$(grep -i '^\s*#\s*DNS\s*=' "$conf" 2>/dev/null | head -1 | sed 's/.*=\s*//' | tr -d ' ')"
-if [[ -z "$dns" ]]; then
-    dns="1.1.1.1, 2606:4700:4700::1111"
+load_params
+local dns1="${CLIENT_DNS_1:-}"
+local dns2="${CLIENT_DNS_2:-}"
+if [[ -n "$dns1" && -n "$dns2" ]]; then
+    echo "${dns1}, ${dns2}"
+elif [[ -n "$dns1" ]]; then
+    echo "$dns1"
+else
+    echo "1.1.1.1, 2606:4700:4700::1111"
 fi
-echo "$dns"
 }
 
 # Parse all AllowedIPs from existing [Peer] blocks in server config
